@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>C++ WASM 物理引擎 · 游乐场</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            -webkit-font-smoothing: antialiased;
+        }
+        #canvas-container { position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
+        #canvas-container canvas { display: block; }
+
+        .glass-card {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(20px) saturate(180%);
+            -webkit-backdrop-filter: blur(20px) saturate(180%);
+            border: 1px solid rgba(148, 163, 184, 0.15);
+            border-radius: 20px;
+            box-shadow:
+                0 8px 32px rgba(0, 0, 0, 0.4),
+                0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+        }
+
+        .panel-left {
+            position: fixed;
+            top: 24px;
+            left: 24px;
+            z-index: 100;
+            width: 280px;
+            padding: 20px;
+        }
+
+        .panel-right {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            z-index: 100;
+            width: 240px;
+            padding: 20px;
+        }
+
+        .panel-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 18px;
+            padding-bottom: 14px;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+        }
+        .panel-title .icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+            font-weight: 700;
+        }
+        .icon-params { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+        .icon-spawn  { background: linear-gradient(135deg, #0ea5e9, #06b6d4); }
+        .panel-title h2 {
+            font-size: 15px;
+            font-weight: 600;
+            color: #f1f5f9;
+            letter-spacing: 0.3px;
+        }
+        .panel-title span {
+            font-size: 11px;
+            font-weight: 500;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            margin-left: auto;
+        }
+
+        .slider-group { margin-bottom: 18px; }
+        .slider-label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        .slider-label .name {
+            font-size: 12.5px;
+            font-weight: 500;
+            color: #cbd5e1;
+        }
+        .slider-label .value {
+            font-size: 12px;
+            font-weight: 600;
+            color: #a78bfa;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            background: rgba(167, 139, 250, 0.1);
+            padding: 2px 8px;
+            border-radius: 6px;
+        }
+        input[type="range"] {
+            width: 100%;
+            height: 6px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(148, 163, 184, 0.12);
+            border-radius: 999px;
+            outline: none;
+            cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #a78bfa, #8b5cf6);
+            border: 2px solid #1e293b;
+            cursor: pointer;
+            transition: transform 0.15s;
+            box-shadow: 0 2px 8px rgba(139, 92, 246, 0.4);
+        }
+        input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+        input[type="range"]::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #a78bfa, #8b5cf6);
+            border: 2px solid #1e293b;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(139, 92, 246, 0.4);
+        }
+
+        .action-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .action-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 14px 10px;
+            border: 1px solid rgba(148, 163, 184, 0.1);
+            border-radius: 14px;
+            background: rgba(30, 41, 59, 0.6);
+            color: #e2e8f0;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            user-select: none;
+        }
+        .action-btn:hover {
+            border-color: rgba(148, 163, 184, 0.3);
+            background: rgba(51, 65, 85, 0.7);
+            transform: translateY(-2px);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+        }
+        .action-btn:active { transform: translateY(0); }
+        .action-btn .emoji { font-size: 22px; line-height: 1; }
+        .action-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none !important;
+        }
+
+        .action-btn.primary {
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            border-color: transparent;
+            color: white;
+        }
+        .action-btn.primary:hover {
+            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.4);
+        }
+
+        .action-btn.danger {
+            background: linear-gradient(135deg, #ef4444, #f97316);
+            border-color: transparent;
+            color: white;
+        }
+        .action-btn.danger:hover {
+            box-shadow: 0 8px 24px rgba(239, 68, 68, 0.4);
+        }
+
+        .action-btn.gravity {
+            background: linear-gradient(135deg, #14b8a6, #06b6d4);
+            border-color: transparent;
+            color: white;
+        }
+        .action-btn.gravity.reverse {
+            background: linear-gradient(135deg, #f59e0b, #ef4444);
+            box-shadow: 0 0 24px rgba(245, 158, 11, 0.35);
+        }
+        .action-btn.gravity:hover {
+            box-shadow: 0 8px 24px rgba(20, 184, 166, 0.4);
+        }
+        .action-btn.gravity.reverse:hover {
+            box-shadow: 0 8px 28px rgba(245, 158, 11, 0.5);
+        }
+
+        .action-btn.full { grid-column: 1 / -1; flex-direction: row; gap: 10px; padding: 12px; }
+
+        .spawn-btn {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            width: 100%;
+            padding: 14px;
+            border: 2px dashed rgba(148, 163, 184, 0.2);
+            border-radius: 14px;
+            background: rgba(30, 41, 59, 0.4);
+            cursor: grab;
+            color: #e2e8f0;
+            transition: all 0.2s;
+            margin-bottom: 12px;
+            user-select: none;
+        }
+        .spawn-btn:hover {
+            border-color: rgba(56, 189, 248, 0.6);
+            background: rgba(14, 165, 233, 0.1);
+            transform: translateX(-4px);
+            box-shadow: 0 8px 20px rgba(14, 165, 233, 0.15);
+        }
+        .spawn-btn:active { cursor: grabbing; transform: translateX(0) scale(0.98); }
+        .spawn-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 22px;
+            flex-shrink: 0;
+        }
+        .icon-sphere {
+            background: radial-gradient(circle at 30% 30%, #fca5a5, #ef4444);
+            color: white;
+            border-radius: 50%;
+        }
+        .icon-box {
+            background: linear-gradient(135deg, #7dd3fc, #0ea5e9);
+            color: white;
+            border-radius: 10px;
+        }
+        .spawn-text { display: flex; flex-direction: column; gap: 2px; }
+        .spawn-text .title { font-size: 13px; font-weight: 600; color: #f1f5f9; }
+        .spawn-text .hint { font-size: 11px; color: #64748b; }
+
+        .divider {
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.2), transparent);
+            margin: 16px 0;
+        }
+
+        .hud-panel {
+            position: fixed;
+            bottom: 24px;
+            left: 24px;
+            z-index: 100;
+            padding: 14px 18px;
+            display: flex;
+            gap: 22px;
+            align-items: center;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 12px;
+        }
+        .hud-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .hud-item .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #334155;
+        }
+        .hud-item.ok .dot { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+        .hud-item.warn .dot { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+        .hud-item.err .dot { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+        .hud-item .label { color: #64748b; font-size: 11px; }
+        .hud-item .value { color: #e2e8f0; font-weight: 600; font-size: 12.5px; }
+        .hud-divider {
+            width: 1px;
+            height: 20px;
+            background: rgba(148, 163, 184, 0.15);
+        }
+
+        .camera-hint {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            z-index: 100;
+            padding: 12px 16px;
+            font-size: 11.5px;
+            color: #94a3b8;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+        .camera-hint kbd {
+            background: rgba(30, 41, 59, 0.8);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            border-radius: 6px;
+            padding: 2px 7px;
+            font-size: 10.5px;
+            font-family: 'JetBrains Mono', monospace;
+            color: #cbd5e1;
+            font-weight: 600;
+        }
+        .camera-hint .hint-item { display: flex; align-items: center; gap: 5px; }
+
+        #drag-hint {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(15, 23, 42, 0.92);
+            backdrop-filter: blur(12px);
+            color: #f1f5f9;
+            padding: 22px 44px;
+            border-radius: 16px;
+            font-size: 15px;
+            font-weight: 500;
+            pointer-events: none;
+            z-index: 200;
+            display: none;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(148, 163, 184, 0.15);
+            animation: floatY 2s ease-in-out infinite;
+        }
+        #drag-hint.show { display: flex; align-items: center; gap: 12px; }
+        @keyframes floatY {
+            0%, 100% { transform: translate(-50%, -50%) translateY(0); }
+            50%      { transform: translate(-50%, -50%) translateY(-8px); }
+        }
+
+        #drag-ghost {
+            position: fixed;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 300;
+            display: none;
+            opacity: 0.92;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+            transform: translate(-50%, -50%) scale(1);
+            transition: transform 0.1s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        #drag-ghost.sphere { background: radial-gradient(circle at 30% 30%, #fca5a5, #ef4444); }
+        #drag-ghost.box    { background: linear-gradient(135deg, #7dd3fc, #0ea5e9); border-radius: 12px; }
+        #drag-ghost.show   { display: block; transform: translate(-50%, -50%) scale(1.1); }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <div class="glass-card panel-left">
+        <div class="panel-title">
+            <div class="icon icon-params">⚙️</div>
+            <h2>物理参数</h2>
+            <span>Physics</span>
+        </div>
+
+        <div class="slider-group">
+            <div class="slider-label">
+                <span class="name">重力加速度</span>
+                <span class="value" id="gravity-val">-9.81</span>
+            </div>
+            <input type="range" id="gravity" min="-20" max="20" step="0.1" value="-9.81">
+        </div>
+
+        <div class="slider-group">
+            <div class="slider-label">
+                <span class="name">投掷力度</span>
+                <span class="value" id="force-val">18</span>
+            </div>
+            <input type="range" id="throw-force" min="5" max="60" step="1" value="18">
+        </div>
+
+        <div class="slider-group">
+            <div class="slider-label">
+                <span class="name">弹性系数</span>
+                <span class="value" id="restitution-val">0.45</span>
+            </div>
+            <input type="range" id="restitution" min="0" max="1" step="0.05" value="0.45">
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="action-grid">
+            <button class="action-btn gravity" id="btn-gravity-toggle" title="切换重力方向">
+                <span class="emoji">⬇️</span>
+                <span>重力：正常</span>
+            </button>
+            <button class="action-btn" id="btn-pause">
+                <span class="emoji">⏸️</span>
+                <span>暂停</span>
+            </button>
+            <button class="action-btn primary" id="btn-reset">
+                <span class="emoji">🔄</span>
+                <span>重置</span>
+            </button>
+            <button class="action-btn danger" id="btn-clear">
+                <span class="emoji">🗑️</span>
+                <span>清空</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="glass-card panel-right">
+        <div class="panel-title">
+            <div class="icon icon-spawn">🎯</div>
+            <h2>生成物体</h2>
+            <span>Spawn</span>
+        </div>
+
+        <div class="spawn-btn" draggable="true" data-type="sphere">
+            <div class="spawn-icon icon-sphere">●</div>
+            <div class="spawn-text">
+                <span class="title">拖拽球体</span>
+                <span class="hint">拖入场景即可扔出</span>
+            </div>
+        </div>
+
+        <div class="spawn-btn" draggable="true" data-type="box">
+            <div class="spawn-icon icon-box">■</div>
+            <div class="spawn-text">
+                <span class="title">拖拽立方体</span>
+                <span class="hint">拖入场景即可扔出</span>
+            </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="action-grid" style="margin-bottom: 0;">
+            <button class="action-btn full" id="btn-rain" title="随机天降物体">
+                <span class="emoji">🌧️</span>
+                <span>天降物体 (随机10个)</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="glass-card hud-panel">
+        <div class="hud-item ok">
+            <div class="dot"></div>
+            <span class="label">物体</span>
+            <span class="value" id="body-count">0</span>
+        </div>
+        <div class="hud-divider"></div>
+        <div class="hud-item ok">
+            <div class="dot"></div>
+            <span class="label">渲染 FPS</span>
+            <span class="value" id="fps">0</span>
+        </div>
+        <div class="hud-divider"></div>
+        <div class="hud-item">
+            <div class="dot"></div>
+            <span class="label">物理耗时</span>
+            <span class="value" id="phys-fps-value">0</span>
+            <span class="label">ms</span>
+        </div>
+        <div class="hud-divider"></div>
+        <div class="hud-item" id="hud-wasm">
+            <div class="dot"></div>
+            <span class="label">WASM</span>
+            <span class="value" id="wasm-status">启动中</span>
+        </div>
+    </div>
+
+    <div class="glass-card camera-hint">
+        <span class="hint-item"><kbd>🖱️ 拖拽</kbd> 旋转视角</span>
+        <span class="hint-item"><kbd>滚轮</kbd> 缩放</span>
+        <span class="hint-item"><kbd>拖入</kbd> 扔物体</span>
+    </div>
+
+    <div id="drag-hint">🎯 松开鼠标扔出物体</div>
+    <div id="drag-ghost"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script src="./js/app.js"></script>
+</body>
+</html>
